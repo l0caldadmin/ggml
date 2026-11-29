@@ -47,6 +47,7 @@ AGENTS.local.md
 scripts/
 docs/
 tests/
+examples/
 AUTHORS
 CONTRIBUTING.md
 LICENSE
