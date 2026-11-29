@@ -42,16 +42,3 @@ ggml-model-f16.bin
 
 AGENTS.local.md
 .pi/SYSTEM.md
-
-#For Whisper
-scripts/
-docs/
-tests/
-examples/
-AUTHORS
-CONTRIBUTING.md
-LICENSE
-README.md
-ggml.pc.in
-requirements.txt
-
