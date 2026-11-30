@@ -1,4 +1,5 @@
 #include "ggml-impl.h"
+#include "ggml-env.h"
 
 #include <cstdlib>
 #include <exception>
@@ -14,7 +15,7 @@ GGML_NORETURN static void ggml_uncaught_exception() {
 }
 
 static bool ggml_uncaught_exception_init = []{
-    const char * GGML_NO_BACKTRACE = getenv("GGML_NO_BACKTRACE");
+    const auto GGML_NO_BACKTRACE = ggml_getenv("GGML_NO_BACKTRACE");
     if (GGML_NO_BACKTRACE) {
         return false;
     }

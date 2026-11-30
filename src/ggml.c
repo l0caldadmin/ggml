@@ -1,4 +1,6 @@
+#if !defined(_WIN32) || !defined(__INTEL_LLVM_COMPILER)
 #define _CRT_SECURE_NO_DEPRECATE // Disables "unsafe" warnings on Windows
+#endif
 #define _USE_MATH_DEFINES // For M_PI on MSVC
 
 #include "ggml-version.h"
@@ -158,8 +160,19 @@ static void ggml_print_backtrace_symbols(void) {
 #endif
 
 void ggml_print_backtrace(void) {
+#if defined(_WIN32) && defined(__INTEL_LLVM_COMPILER)
+    char * GGML_NO_BACKTRACE = NULL;
+    size_t env_size = 0;
+    if (_dupenv_s(&GGML_NO_BACKTRACE, &env_size, "GGML_NO_BACKTRACE") != 0) {
+        fprintf(stderr, "%s: failed to read GGML_NO_BACKTRACE\n", __func__);
+    }
+    const bool skip_backtrace = GGML_NO_BACKTRACE != NULL;
+    free(GGML_NO_BACKTRACE);
+    if (skip_backtrace) {
+#else
     const char * GGML_NO_BACKTRACE = getenv("GGML_NO_BACKTRACE");
     if (GGML_NO_BACKTRACE) {
+#endif
         return;
     }
 #if defined(__APPLE__)
@@ -624,7 +637,14 @@ FILE * ggml_fopen(const char * fname, const char * mode) {
         wchar_t * wmode = ggml_mbstowcs(mode);
         if (wmode) {
             // open file
+#if defined(__INTEL_LLVM_COMPILER)
+            const errno_t err = _wfopen_s(&file, wfname, wmode);
+            if (err != 0) {
+                errno = err;
+            }
+#else
             file = _wfopen(wfname, wmode);
+#endif
             GGML_FREE(wmode);
         }
 
@@ -1556,15 +1576,6 @@ bool ggml_is_contiguous_rows(const struct ggml_tensor * tensor) {
     return
         tensor->ne[0] == ggml_blck_size(tensor->type) ||
         tensor->nb[0] == ggml_type_size(tensor->type);
-}
-
-static inline bool ggml_is_padded_1d(const struct ggml_tensor * tensor) {
-    static_assert(GGML_MAX_DIMS == 4, "GGML_MAX_DIMS is not 4 - update this function");
-
-    return
-        tensor->nb[0] == ggml_type_size(tensor->type) &&
-        tensor->nb[2] == tensor->nb[1]*tensor->ne[1] &&
-        tensor->nb[3] == tensor->nb[2]*tensor->ne[2];
 }
 
 bool ggml_is_empty(const struct ggml_tensor * tensor) {
@@ -6761,24 +6772,6 @@ size_t ggml_hash_size(size_t min_sz) {
     }
     size_t sz = l < n_primes ? primes[l] : min_sz | 1;
     return sz;
-}
-
-struct hash_map {
-    struct ggml_hash_set set;
-    struct ggml_tensor ** vals;
-};
-
-static struct hash_map * ggml_new_hash_map(size_t size) {
-    struct hash_map * result = GGML_MALLOC(sizeof(struct hash_map));
-    result->set = ggml_hash_set_new(size);
-    result->vals = GGML_CALLOC(result->set.size, sizeof(struct ggml_tensor *));
-    return result;
-}
-
-static void ggml_hash_map_free(struct hash_map * map) {
-    ggml_hash_set_free(&map->set);
-    GGML_FREE(map->vals);
-    GGML_FREE(map);
 }
 
 // utility functions to change gradients

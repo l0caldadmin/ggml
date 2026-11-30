@@ -4,6 +4,7 @@
 #include "ggml-cpu-impl.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-env.h"
 
 // kvalues table (impl section) for the iq4_xs unpack
 #define GGML_COMMON_IMPL_CPP
@@ -574,8 +575,8 @@ static bool ggml_tiled_matmul_enabled(void) {
     static bool enabled = true;
     static std::once_flag flag;
     std::call_once(flag, []() {
-        const char * env = getenv("GGML_CPU_TILED_MM");
-        enabled = env == NULL || atoi(env) != 0;
+        const auto env = ggml_getenv("GGML_CPU_TILED_MM");
+        enabled = !env || atoi(env->c_str()) != 0;
     });
     return enabled;
 }
@@ -585,8 +586,8 @@ static bool ggml_tiled_matmul_forced(void) {
     static bool forced = false;
     static std::once_flag flag;
     std::call_once(flag, []() {
-        const char * env = getenv("GGML_CPU_TILED_MM_FORCE");
-        forced = env != NULL && atoi(env) == 1;
+        const auto env = ggml_getenv("GGML_CPU_TILED_MM_FORCE");
+        forced = env && atoi(env->c_str()) == 1;
     });
     return forced;
 }

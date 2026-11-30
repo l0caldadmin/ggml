@@ -30,14 +30,6 @@ static void convert_bf16(const void * vx, const int64_t ib, const int iqs, dfloa
 }
 #endif
 
-static void convert_f32(const void * vx, const int64_t ib, const int iqs, dfloat2 & v){
-    const float * x = (const float *) vx;
-
-    // automatic half -> float type cast if dfloat == float
-    v.x() = x[ib + iqs + 0];
-    v.y() = x[ib + iqs + 1];
-}
-
 template <int qk, int qr, dequantize_kernel_t dequantize_kernel>
 static void dequantize_mul_mat_vec(const void * __restrict__ vx, const dfloat * __restrict__ y, float * __restrict__ dst, const int ncols, const int nrows,
                                    const sycl::nd_item<3> &item_ct1) {
@@ -1643,7 +1635,7 @@ ESIMD_INLINE void dequantize_mul_mat_vec_reorder_esimd(
 
     lmem[tid * 2 + 0] = reduce<float>(acc_a, std::plus<>{});
     lmem[tid * 2 + 1] = reduce<float>(acc_b, std::plus<>{});
-    it.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
 
     if (tid == 0) {
         float sum_a = 0.0f;
@@ -1823,7 +1815,7 @@ ESIMD_INLINE void dequantize_mul_mat_vec_q8_0_reorder_esimd(
 
     lmem[tid * 2 + 0] = reduce<float>(acc_a, std::plus<>{});
     lmem[tid * 2 + 1] = reduce<float>(acc_b, std::plus<>{});
-    it.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
 
     if (tid == 0) {
         float sum_a = 0.0f;

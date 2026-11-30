@@ -1,4 +1,6 @@
+#if !defined(_WIN32) || !defined(__INTEL_LLVM_COMPILER)
 #define _CRT_SECURE_NO_DEPRECATE // Disables "unsafe" warnings on Windows
+#endif
 #define _USE_MATH_DEFINES // For M_PI on MSVC
 
 #include "ggml-backend-impl.h"
@@ -164,6 +166,7 @@ static void atomic_thread_fence(memory_order mo) {
 typedef HANDLE pthread_t;
 
 typedef DWORD thread_ret_t;
+#ifndef GGML_USE_OPENMP
 static int pthread_create(pthread_t * out, void * unused, thread_ret_t(*func)(void *), void * arg) {
     (void) unused;
     HANDLE handle = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) func, arg, 0, NULL);
@@ -182,11 +185,7 @@ static int pthread_join(pthread_t thread, void * unused) {
     CloseHandle(thread);
     return ret;
 }
-
-static int sched_yield (void) {
-    Sleep (0);
-    return 0;
-}
+#endif
 #else
 
 #include <pthread.h>
@@ -526,6 +525,7 @@ struct ggml_compute_state {
 };
 
 // Helpers for polling loops
+#ifndef GGML_USE_OPENMP
 #if defined(__aarch64__) && ( defined(__clang__) || defined(__GNUC__) )
 static inline void ggml_thread_cpu_relax(void) {
     __asm__ volatile("yield" ::: "memory");
@@ -545,6 +545,7 @@ static inline void ggml_thread_cpu_relax(void) {
 }
 #else
 static inline void ggml_thread_cpu_relax(void) {;}
+#endif
 #endif
 
 //
@@ -636,10 +637,6 @@ static cpu_set_t ggml_get_numa_affinity(void) {
     CPU_ZERO(&cpuset);
     pthread_getaffinity_np(thread, sizeof(cpu_set_t), &cpuset);
     return cpuset;
-}
-#else
-static uint32_t ggml_get_numa_affinity(void) {
-    return 0; // no NUMA support
 }
 #endif
 
@@ -751,7 +748,7 @@ static void ggml_init_arm_arch_features(void) {}
 static void ggml_init_riscv_arch_features(void) {
     ggml_riscv_arch_features.rvv_vlen = __riscv_vlenb();
 }
-#else
+#elif defined(__riscv)
 static void ggml_init_riscv_arch_features(void) {}
 #endif
 
@@ -2562,7 +2559,9 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
     return n_tasks;
 }
 
+#ifndef GGML_USE_OPENMP
 static thread_ret_t ggml_graph_compute_secondary_thread(void* data);
+#endif
 
 #if defined(_WIN32)
 #include "windows.h"
@@ -3956,7 +3955,18 @@ void ggml_cpu_init(void) {
             //    setenv("OMP_WAIT_POLICY", "active", 0)
             //}
 
-            if (!getenv("KMP_BLOCKTIME")) {
+#if defined(_WIN32) && defined(__INTEL_LLVM_COMPILER)
+            char * blocktime = NULL;
+            size_t blocktime_size = 0;
+            if (_dupenv_s(&blocktime, &blocktime_size, "KMP_BLOCKTIME") != 0) {
+                GGML_ABORT("failed to read KMP_BLOCKTIME");
+            }
+            const bool has_blocktime = blocktime != NULL;
+            free(blocktime);
+#else
+            const bool has_blocktime = getenv("KMP_BLOCKTIME") != NULL;
+#endif
+            if (!has_blocktime) {
                 // set the time to wait before sleeping a thread
                 // this is less aggressive than setting the wait policy to active, but should achieve similar results in most cases
 #ifdef _WIN32
@@ -3977,8 +3987,19 @@ void ggml_cpu_init(void) {
 #endif
 
         {
+#if defined(_WIN32) && defined(__INTEL_LLVM_COMPILER)
+            char * env = NULL;
+            size_t env_size = 0;
+            if (_dupenv_s(&env, &env_size, "GGML_CPU_DISABLE_FUSION") != 0) {
+                GGML_ABORT("failed to read GGML_CPU_DISABLE_FUSION");
+            }
+#else
             const char * env = getenv("GGML_CPU_DISABLE_FUSION");
+#endif
             ggml_cpu_disable_fusion = (env != NULL && atoi(env) == 1);
+#if defined(_WIN32) && defined(__INTEL_LLVM_COMPILER)
+            free(env);
+#endif
         }
 
         is_first_call = false;

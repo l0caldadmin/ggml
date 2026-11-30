@@ -59,6 +59,7 @@
 #include "ggml.h"
 #include "ggml-sycl.h"
 #include "ggml-impl.h"
+#include "ggml-env.h"
 #include "ggml-backend-impl.h"
 
 #include "ggml-sycl/add-id.hpp"
@@ -127,11 +128,11 @@ static const char * ggml_sycl_dynamic_precision_names[] = { "F16", "BF16", "TF32
 
 // value of a GGML_SYCL_DYNAMIC_PRECISION-style variable; def if unset or invalid
 static int ggml_sycl_get_env_precision(const char * name, int def) {
-    const char * env = getenv(name);
+    const auto env = ggml_getenv(name);
     if (!env) {
         return def;
     }
-    std::string mode(env);
+    std::string mode(*env);
     for (char & c : mode) {
         c = (char) std::toupper((unsigned char) c);
     }
@@ -140,7 +141,7 @@ static int ggml_sycl_get_env_precision(const char * name, int def) {
             return i;
         }
     }
-    GGML_LOG_WARN("%s: unknown %s=%s, using %s\n", __func__, name, env, ggml_sycl_dynamic_precision_names[def]);
+    GGML_LOG_WARN("%s: unknown %s=%s, using %s\n", __func__, name, env->c_str(), ggml_sycl_dynamic_precision_names[def]);
     return def;
 }
 int g_ggml_sycl_use_async_mem_op = 0;
@@ -700,7 +701,7 @@ inline void check_allow_gpu_index(const int device_index) {
   }
 }
 
-GGML_API void ggml_backend_sycl_get_gpu_list(int *id_list, int max_len) try {
+GGML_BACKEND_API void ggml_backend_sycl_get_gpu_list(int *id_list, int max_len) try {
     GGML_SYCL_DEBUG("[SYCL] call ggml_backend_sycl_get_gpu_list\n");
     for(int i=0;i<max_len;i++) id_list[i] = -1;
 
@@ -2483,7 +2484,7 @@ k_argsort_f32_i32(const float *x, int *dst, const int ncols, int ncols_pad,
         dst_row[col] = col;
     }
 
-    item_ct1.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
     for (int k = 2; k <= ncols_pad; k *= 2) {
         for (int j = k / 2; j > 0; j /= 2) {
@@ -2511,7 +2512,7 @@ k_argsort_f32_i32(const float *x, int *dst, const int ncols, int ncols_pad,
                         }
                     }
                 }
-                item_ct1.barrier(sycl::access::fence_space::local_space);
+                sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
             }
         }
     }
@@ -2868,7 +2869,7 @@ static void top_k_scan_merge_f32(
         }
     }
 
-    item_ct1.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
     if (tid != 0) {
         return;
@@ -3109,7 +3110,7 @@ static void argmax_f32_i32_sycl(const float *x, int *dst, const int ncols,
 
                 shared_data[tid] = max_val;
                 shared_indices[tid] = max_idx;
-                item_ct1.barrier(sycl::access::fence_space::local_space);
+                sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
                 for (int stride = 256/2; stride > 0; stride >>= 1) {
                     if (tid < stride) {
@@ -3120,7 +3121,7 @@ static void argmax_f32_i32_sycl(const float *x, int *dst, const int ncols,
                             shared_indices[tid] = shared_indices[tid + stride];
                         }
                     }
-                    item_ct1.barrier(sycl::access::fence_space::local_space);
+                    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
                 }
 
 
@@ -6475,7 +6476,7 @@ static bool ggml_sycl_compute_forward(ggml_backend_sycl_context & ctx, struct gg
     std::exit(1);
 }
 
-GGML_API void ggml_backend_sycl_get_device_description(int device, char *description,
+GGML_BACKEND_API void ggml_backend_sycl_get_device_description(int device, char *description,
                                       size_t description_size) try {
     GGML_SYCL_DEBUG("[SYCL] call ggml_backend_sycl_get_device_description\n");
     dpct::device_info prop;
@@ -7299,7 +7300,7 @@ static void ggml_backend_sycl_device_get_props(ggml_backend_dev_t dev, ggml_back
     props->type        = ggml_backend_sycl_device_get_type(dev);
     ggml_backend_sycl_device_get_memory(dev, &props->memory_free, &props->memory_total);
 
-    bool host_buffer = getenv("GGML_SYCL_NO_PINNED") == nullptr;
+    bool host_buffer = !ggml_getenv("GGML_SYCL_NO_PINNED");
 #ifdef GGML_SYCL_NO_PEER_COPY
     bool events = false;
 #else
@@ -8275,7 +8276,8 @@ ggml_backend_reg_t ggml_backend_sycl_reg() {
         if (!initialized) {
             ggml_check_sycl();
             ggml_backend_sycl_reg_context * ctx = new ggml_backend_sycl_reg_context;
-            const int min_batch_size = getenv("GGML_OP_OFFLOAD_MIN_BATCH") ? atoi(getenv("GGML_OP_OFFLOAD_MIN_BATCH")) : 32;
+            const auto min_batch_env = ggml_getenv("GGML_OP_OFFLOAD_MIN_BATCH");
+            const int min_batch_size = min_batch_env ? atoi(min_batch_env->c_str()) : 32;
 
             for (int i = 0; i < ggml_sycl_info().device_count; i++) {
                 ggml_backend_sycl_device_context * dev_ctx = new ggml_backend_sycl_device_context;

@@ -1,5 +1,6 @@
 #include "ggml.h"
 #include "ggml-impl.h"
+#include "ggml-env.h"
 #include "ggml-backend.h"
 #include "ggml-backend-impl.h"
 #include "ggml-alloc.h"
@@ -450,8 +451,8 @@ struct ggml_backend_meta_buffer_context {
         for (ggml_backend_buffer_t buf : bufs) {
             this->bufs.emplace_back(buf);
         }
-        const char * GGML_META_DEBUG = getenv("GGML_META_DEBUG");
-        debug = GGML_META_DEBUG ? atoi(GGML_META_DEBUG) : 0;
+        const auto GGML_META_DEBUG = ggml_getenv("GGML_META_DEBUG");
+        debug = GGML_META_DEBUG ? atoi(GGML_META_DEBUG->c_str()) : 0;
     }
 
     ggml_backend_meta_simple_tensor_container & get_simple_tensor_container(const ggml_tensor * tensor) {
