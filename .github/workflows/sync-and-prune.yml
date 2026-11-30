@@ -1,0 +1,87 @@
+name: Sync Upstream & Prune Branches
+
+on:
+  schedule:
+    # Runs daily at 06:00 UTC
+    - cron: '0 6 * * *'
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    # Only pull upstream on schedule or manual trigger
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Sync from ggml-org/ggml
+        run: |
+          git remote add upstream https://github.com/ggml-org/ggml.git
+          git fetch upstream master
+          git merge --ff-only upstream/master
+          git push origin master
+
+  prune:
+    needs: [sync]
+    # Run if sync succeeded, OR if sync was skipped (i.e., triggered by a direct push to master)
+    if: always() && (needs.sync.result == 'success' || needs.sync.result == 'skipped')
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - branch: llama
+            paths: "CMakeLists.txt LICENSE cmake include src"
+          - branch: whisper
+            paths: "CMakeLists.txt LICENSE cmake include src"
+
+    steps:
+      - name: Checkout latest master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Stage whitelisted files
+        run: |
+          mkdir -p /tmp/pruned
+          for p in ${{ matrix.paths }}; do
+            if [ -e "$p" ]; then
+              cp -a --parents "$p" /tmp/pruned/
+            fi
+          done
+
+      - name: Update target branch (${{ matrix.branch }})
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          SOURCE_SHA=$(git rev-parse --short HEAD)
+
+          if git ls-remote --exit-code --heads origin "${{ matrix.branch }}" >/dev/null 2>&1; then
+            git fetch origin "${{ matrix.branch }}"
+            git checkout -B "${{ matrix.branch }}" "origin/${{ matrix.branch }}"
+          else
+            git checkout --orphan "${{ matrix.branch }}"
+          fi
+
+          git rm -rf --ignore-unmatch .
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+
+          cp -a /tmp/pruned/. .
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes for ${{ matrix.branch }}."
+          else
+            git commit -m "sync(${{ matrix.branch }}): prune from master @ ${SOURCE_SHA}"
+            git push origin "${{ matrix.branch }}"
+          fi
