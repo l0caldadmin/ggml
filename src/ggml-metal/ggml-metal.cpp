@@ -826,6 +826,10 @@ static ggml_backend_buffer_t ggml_backend_metal_device_buffer_mapped(ggml_backen
 }
 
 static bool ggml_backend_metal_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+    if (ggml_get_src_scale(op, 0) || ggml_get_src_scale(op, 1)) {
+        return false;
+    }
+
     ggml_metal_device_t ctx_dev = (ggml_metal_device_t)dev->context;
 
     return ggml_metal_device_supports_op(ctx_dev, op);
