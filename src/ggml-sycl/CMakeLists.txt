@@ -103,7 +103,10 @@ else()
     target_link_options(ggml-sycl PRIVATE "-fsycl")
 endif()
 
-target_compile_options(ggml-sycl PRIVATE "-Wno-narrowing")
+if (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+else()
+    target_compile_options(ggml-sycl PRIVATE "-Wno-narrowing")
+endif()
 
 message(STATUS "GGML_SYCL_SUPPORT_LEVEL_ZERO_API ${GGML_SYCL_SUPPORT_LEVEL_ZERO_API}")
 if (GGML_SYCL_SUPPORT_LEVEL_ZERO_API)

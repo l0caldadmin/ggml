@@ -232,7 +232,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
         sycl::local_accessor<uint32_t, 1>       sKV(sycl::range<1>(ST ? TK * SW : 1), cgh);
         const sycl::nd_range<3> ndr(sycl::range<3>((size_t) ne03 * p.nqc, nkvh, (size_t) p.nsplit * FA_DPAS_WG),
                                     sycl::range<3>(1, 1, FA_DPAS_WG));
-        auto kern = [=](sycl::nd_item<3> it) [[sycl::reqd_sub_group_size(16)]] {
+        auto kern = [=](sycl::nd_item<3> it) {
                 const int tid   = it.get_local_id(2);
                 const int split = it.get_group(2);
                 const int kvh   = it.get_group(1);
@@ -286,7 +286,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                     sL[tid] = sink ? 1.0f : 0.0f;
                     sA[tid] = 1.0f;
                 }
-                it.barrier(sycl::access::fence_space::local_space);
+                sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
 
                 const int    k_begin = split * p.chunk;
                 const int    k_end   = sycl::min(k_begin + p.chunk, p.ne11);
@@ -307,14 +307,13 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                 const int vb  = (DPS * w) / QK4_0;
                 const int vd0 = (DPS * w) % QK4_0;
 
-                // keys past k_end repeat key k_begin, their scores are -inf
                 auto stage = [&](const char * base, int64_t nb, int t0) {
                     if constexpr (ST == 2) {
                         for (int e = tid; e < TK * RW; e += FA_DPAS_WG) {
                             const int key = e / RW;
                             const int q   = e - key * RW;
-                            const int j   = t0 + key < k_end ? t0 + key : k_begin;
-                            sKV[key * SW + q] = ((const uint32_t *) (base + (int64_t) j * nb))[q];
+                            const int j = t0 + key;
+                            sKV[key * SW + q] = j < k_end ? ((const uint32_t *) (base + (int64_t) j * nb))[q] : 0;
                         }
                         return;
                     }
@@ -328,8 +327,8 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                         if (e < NV) {
                             const int key = e / RV;
                             const int q   = e - key * RV;
-                            const int j   = t0 + key < k_end ? t0 + key : k_begin;
-                            v[i] = ((const sycl::uint4 *) (base + (int64_t) j * nb))[q];
+                            const int j = t0 + key;
+                            v[i] = j < k_end ? ((const sycl::uint4 *) (base + (int64_t) j * nb))[q] : sycl::uint4(0);
                         }
                     }
 #pragma unroll
@@ -348,19 +347,19 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                 };
 
                 // the NQ + 1 dwords of block b: of tile key kk in SLM, or of a row that starts 2 ph bytes into dword row[0]
-                auto load_block = [&](const uint32_t * row, int ph, int kk, int b, uint32_t * wv) {
+                auto load_block = [&](const uint32_t * row, int ph, int kk, int b, bool valid, uint32_t * wv) {
                     const int wd = (2 * ph + BB * b) / 4;
                     if constexpr (ST) {
                         GGML_UNUSED(row);
 #pragma unroll
                         for (int i = 0; i < NQ + 1; ++i) {
-                            wv[i] = sKV[kk * SW + wd + i];
+                            wv[i] = valid ? sKV[kk * SW + wd + i] : 0;
                         }
                     } else {
                         GGML_UNUSED(kk);
 #pragma unroll
                         for (int i = 0; i < NQ + 1; ++i) {
-                            wv[i] = row[wd + i];
+                            wv[i] = valid ? row[wd + i] : 0;
                         }
                     }
                 };
@@ -380,7 +379,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                 for (int t0 = k_begin; t0 < k_end; t0 += TK) {
                     if constexpr (ST) {
                         stage(Kh, p.nb11, t0);
-                        it.barrier(sycl::access::fence_space::local_space);
+                        sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
                     }
                     prefetch_rows(Vh, p.nb21, t0);
 
@@ -404,7 +403,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                             uint32_t wv[NQ + 1];
                             uint32_t sc;
                             uint32_t q[NQ];
-                            load_block(kr, kp, kg * 16 + lane, b, wv);
+                            load_block(kr, kp, kg * 16 + lane, b, jv, wv);
                             fa_dpas_split_block<NQ>(wv, (b + kp) % 2 != 0, sc, q);
                             const float dk = static_cast<float>(sycl::bit_cast<sycl::half>((uint16_t) sc));
 #pragma unroll
@@ -444,7 +443,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                             }
                         }
                     }
-                    it.barrier(sycl::access::fence_space::local_space);
+                    sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
                     if constexpr (ST) {
                         stage(Vh, p.nb21, t0); // the softmax does not use sKV
                     }
@@ -464,19 +463,19 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                         float       lt    = 0.0f;
 #pragma unroll
                         for (int i = 0; i < KG; ++i) {
-                            const float pv = sycl::native::exp(sv[i] - m_new);
+                            const float pv = m_new > -INFINITY ? sycl::native::exp(sv[i] - m_new) : 0.0f;
                             sPs[r * PS + i * 16 + lane] = (short) sycl::bit_cast<uint16_t>(sycl::half(pv));
                             lt += pv;
                         }
                         lt = sycl::reduce_over_group(sg, lt, sycl::plus<float>());
                         if (lane == 0) {
-                            const float a = sycl::native::exp(m_old - m_new);
+                            const float a = m_old > -INFINITY ? sycl::native::exp(m_old - m_new) : 0.0f;
                             sA[r] = a;
                             sL[r] = sL[r] * a + lt;
                             sM[r] = m_new;
                         }
                     }
-                    it.barrier(sycl::access::fence_space::local_space);
+                    sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
 
                     prefetch_rows(Kh, p.nb11, t0 + TK);
 
@@ -499,7 +498,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                         uint32_t wv[NQ + 1];
                         uint32_t sc;
                         uint32_t q[NQ];
-                        load_block(vr, vp, kg * 16 + lane, vb, wv);
+                        load_block(vr, vp, kg * 16 + lane, vb, jv, wv);
                         fa_dpas_split_block<NQ>(wv, (vb + vp) % 2 != 0, sc, q);
                         const float dv = jv ? static_cast<float>(sycl::bit_cast<sycl::half>((uint16_t) sc)) : 0.0f;
                         fa_dpas_short8 va[XT];
@@ -527,7 +526,7 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                             }
                         }
                     }
-                    it.barrier(sycl::access::fence_space::local_space);
+                    sycl::group_barrier(it.get_group(), sycl::memory_scope::work_group);
                 }
 
 #pragma unroll
@@ -557,9 +556,13 @@ static void fattn_dpas_kernel(const fa_dpas_params p, const int nkvh, const int 
                 }
             };
         if constexpr (LG) {
-            cgh.parallel_for(ndr, sycl::ext::oneapi::experimental::properties{ sycl::ext::intel::experimental::grf_size<256> }, kern);
+            sycl::ext::oneapi::experimental::nd_launch(
+                cgh, sycl::ext::oneapi::experimental::launch_config(
+                         ndr, sycl::ext::oneapi::experimental::properties{
+                                  sycl::ext::intel::experimental::grf_size<256> }),
+                props_kernel<decltype(kern), 16, false>{ kern });
         } else {
-            cgh.parallel_for(ndr, kern);
+            cgh.parallel_for(ndr, props_kernel<decltype(kern), 16, false>{ kern });
         }
     });
 }

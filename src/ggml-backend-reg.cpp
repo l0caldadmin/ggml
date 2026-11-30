@@ -2,6 +2,7 @@
 #include "ggml-backend.h"
 #include "ggml-backend-dl.h"
 #include "ggml-impl.h"
+#include "ggml-env.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -592,8 +593,8 @@ void ggml_backend_load_all_from_path(const char * dir_path) {
     ggml_backend_load_best("openvino", silent, dir_path);
     ggml_backend_load_best("cpu",      silent, dir_path);
     // check the environment variable GGML_BACKEND_PATH to load an out-of-tree backend
-    const char * backend_path = std::getenv("GGML_BACKEND_PATH");
+    const auto backend_path = ggml_getenv("GGML_BACKEND_PATH");
     if (backend_path) {
-        ggml_backend_load(backend_path);
+        ggml_backend_load(backend_path->c_str());
     }
 }

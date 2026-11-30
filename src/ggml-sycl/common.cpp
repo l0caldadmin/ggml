@@ -20,6 +20,7 @@
 
 #include "ggml-backend-impl.h"
 #include "ggml-impl.h"
+#include "ggml-env.h"
 
 thread_local int g_sycl_current_device_id = -1;
 
@@ -32,7 +33,7 @@ int get_current_device_id() {
 }
 
 void* ggml_sycl_host_malloc(size_t size) try {
-  if (getenv("GGML_SYCL_NO_PINNED") != nullptr) {
+  if (ggml_getenv("GGML_SYCL_NO_PINNED")) {
     return nullptr;
   }
 
@@ -68,12 +69,15 @@ bool gpu_has_xmx(sycl::device &dev) {
 }
 
 int ggml_sycl_get_env(const char *env_name, int default_val) {
-    char *user_device_string = getenv(env_name);
+    const auto user_device_string = ggml_getenv(env_name);
     int user_number = default_val;
 
     unsigned n;
-    if (user_device_string != NULL &&
-        sscanf(user_device_string, " %u", &n) == 1) {
+#ifdef _WIN32
+    if (user_device_string && sscanf_s(user_device_string->c_str(), " %u", &n) == 1) {
+#else
+    if (user_device_string && sscanf(user_device_string->c_str(), " %u", &n) == 1) {
+#endif
         user_number = (int)n;
     } else {
         user_number = default_val;

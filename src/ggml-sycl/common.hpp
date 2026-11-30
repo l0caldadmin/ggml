@@ -207,7 +207,7 @@ static void crash() {
   *ptr = 0;
 }
 
-[[noreturn]] static void ggml_sycl_error(
+[[noreturn]] static inline void ggml_sycl_error(
     const char* stmt,
     const char* func,
     const char* file,
@@ -912,7 +912,7 @@ static __dpct_inline__ float get_alibi_slope(const float    max_bias,
     return dpct::pow(base, exph);
 }
 
-static const sycl::uint3 init_fastdiv_values(uint64_t d_64) {
+static inline const sycl::uint3 init_fastdiv_values(uint64_t d_64) {
     GGML_ASSERT(d_64 != 0);
     GGML_ASSERT(d_64 <= std::numeric_limits<uint32_t>::max());
 
@@ -1092,7 +1092,7 @@ static __dpct_inline__ uint32_t fastmodulo(uint32_t n, const sycl::uint3 fastdiv
     return n - fastdiv(n, fastdiv_values) * fastdiv_values.z();
 }
 
-static bool fast_fp16_available(const int cc) {
+static inline bool fast_fp16_available(const int cc) {
     GGML_UNUSED(cc);
     return true;   //Intel GPUs always support FP16.
 }
@@ -1173,7 +1173,7 @@ static T block_reduce(T val, T * shared_vals, int block_size_template) {
         if (lane_id == 0) {
             shared_vals[warp_id] = val;
         }
-        item_ct1.barrier(sycl::access::fence_space::local_space);
+        sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
         size_t nreduce = nwarps / WARP_SIZE;
         float tmp = 0.f;

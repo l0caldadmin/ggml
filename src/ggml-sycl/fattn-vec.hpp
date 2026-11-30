@@ -125,8 +125,6 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
     K += nb13*sequence + nb12*(head / gqa_ratio);
     V += nb23*sequence + nb22*(head / gqa_ratio);
 
-    const sycl::half * maskh = (const sycl::half *) (mask + nb33 * (sequence % ne33) + nb31 * ic0);
-
     const float slope = get_alibi_slope(max_bias, head, n_head_log2, m0, m1);
 
     static_assert(D % (2*warp_size) == 0, "D not divisible by 2*warp_size == 64.");
@@ -219,7 +217,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
         }
 
 
-        item_ct1.barrier(sycl::access::fence_space::local_space);
+        sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
 #pragma unroll
         for (int j = 0; j < ncols; ++j) {
@@ -236,7 +234,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
             }
         }
 
-        item_ct1.barrier(sycl::access::fence_space::local_space);
+        sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
     } else {
 #ifdef GGML_SYCL_F16
@@ -291,12 +289,12 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
     const int k_VKQ_max = KV_max ? KV_max[sequence * item_ct1.get_group_range(2) + item_ct1.get_group(2)] : ne11;
     K += item_ct1.get_group(1) * nthreads * nb11;
     V += item_ct1.get_group(1) * nthreads * nb21;
-    maskh += item_ct1.get_group(1) * nthreads;
     for (int k_VKQ_0 = item_ct1.get_group(1) * nthreads; k_VKQ_0 < k_VKQ_max;
          k_VKQ_0 += item_ct1.get_group_range(1) * nthreads,
              // Increment pointers after each loop:
-         K += item_ct1.get_group_range(1) * nthreads * nb11, V += item_ct1.get_group_range(1) * nthreads * nb21,
-             maskh += item_ct1.get_group_range(1) * nthreads) {
+         K += item_ct1.get_group_range(1) * nthreads * nb11, V += item_ct1.get_group_range(1) * nthreads * nb21) {
+        const sycl::half * maskh =
+            mask ? (const sycl::half *) (mask + nb33 * (sequence % ne33) + nb31 * ic0) + k_VKQ_0 : nullptr;
         // Calculate KQ tile and keep track of new maximum KQ values:
         float KQ_reg[ncols]={}; // KQ in registers.
         float KQ_max_new[ncols]={};
@@ -461,7 +459,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
         }
     }
 
-    item_ct1.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
 #pragma unroll
     for (int j = 0; j < ncols; ++j) {
@@ -470,7 +468,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
         }
     }
 
-    item_ct1.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
 #pragma unroll
     for (int j_VKQ = 0; j_VKQ < ncols; ++j_VKQ) {
@@ -524,7 +522,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
             KQ_sum_shared[j_VKQ*warp_size+item_ct1.get_local_id(1)] = KQ_sum[j_VKQ];
         }
 
-        item_ct1.barrier(sycl::access::fence_space::local_space);
+        sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
 
         if (nthreads <= D || tid < D) {
@@ -542,7 +540,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
                     }
                 }
                 if (item_ct1.get_group_range(1) == 1) {
-                    dst_val /= KQ_sum[j_VKQ];
+                    dst_val = KQ_sum[j_VKQ] > 0.0f ? dst_val / KQ_sum[j_VKQ] : 0.0f;
                 }
                 dst[(((sequence * int(ne01.z()) + ic0 + j_VKQ) * ne02 + head) * item_ct1.get_group_range(1) +
                      item_ct1.get_group(1)) *
@@ -552,7 +550,7 @@ static void flash_attn_ext_vec(const char* __restrict__ Q,
         }
 
         if (j_VKQ < ncols-1) {
-            item_ct1.barrier(sycl::access::fence_space::local_space);
+            sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
         }
 
     }

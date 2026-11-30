@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.14...3.28) # for add_link_options and implicit 
 
 project("ggml" C CXX ASM)
 
+if (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+endif()
+
 ### GGML Version
 set(GGML_VERSION_MAJOR 1)
 set(GGML_VERSION_MINOR 1)
@@ -432,9 +436,27 @@ if (MSVC)
         "$<$<COMPILE_LANGUAGE:C>:/utf-8>"
         "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>"
     )
+    set(MSVC_WARNING_FLAGS_C ${MSVC_WARNING_FLAGS})
+    set(MSVC_WARNING_FLAGS_CXX ${MSVC_WARNING_FLAGS})
+    if (WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "IntelLLVM")
+        set(MSVC_WARNING_FLAGS_C "")
+    endif()
+    if (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+        set(MSVC_WARNING_FLAGS_CXX "")
+    endif()
     function(configure_msvc_target target_name)
         if(TARGET ${target_name})
-            target_compile_options(${target_name} PRIVATE ${MSVC_WARNING_FLAGS})
+            if (WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "IntelLLVM")
+                target_compile_options(${target_name} PRIVATE
+                    "$<$<COMPILE_LANGUAGE:C>:${MSVC_WARNING_FLAGS_C}>"
+                    "$<$<COMPILE_LANGUAGE:CXX>:${MSVC_WARNING_FLAGS_CXX}>")
+            elseif (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+                target_compile_options(${target_name} PRIVATE
+                    "$<$<COMPILE_LANGUAGE:C>:${MSVC_WARNING_FLAGS_C}>"
+                    "$<$<COMPILE_LANGUAGE:CXX>:${MSVC_WARNING_FLAGS_CXX}>")
+            else()
+                target_compile_options(${target_name} PRIVATE ${MSVC_WARNING_FLAGS})
+            endif()
             target_compile_options(${target_name} PRIVATE ${MSVC_COMPILE_OPTIONS})
         endif()
     endfunction()

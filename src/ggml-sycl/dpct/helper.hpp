@@ -13,9 +13,12 @@
 #ifndef GGML_SYCL_DPCT_HELPER_HPP
 #define GGML_SYCL_DPCT_HELPER_HPP
 
+#include "ggml-env.h"
+
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <memory>
 
 #include <sycl/sycl.hpp>
 #include <sycl/half_type.hpp>
@@ -195,7 +198,7 @@ namespace dpct
         using T2 = std::complex<T>;
     };
 
-    static void destroy_event(event_ptr event)
+    static inline void destroy_event(event_ptr event)
     {
         delete event;
     }
@@ -912,22 +915,22 @@ namespace dpct
             std::string result;
 
             std::string filter = "";
-            char* env = getenv("ONEAPI_DEVICE_SELECTOR");
+            const auto env = ggml_getenv("ONEAPI_DEVICE_SELECTOR");
             if (env) {
-                if (std::strstr(env, "level_zero")) {
+                if (std::strstr(env->c_str(), "level_zero")) {
                     filter = "level-zero";
                 }
-                else if (std::strstr(env, "opencl")) {
+                else if (std::strstr(env->c_str(), "opencl")) {
                     filter = "opencl";
                 }
-                else if (std::strstr(env, "cuda")) {
+                else if (std::strstr(env->c_str(), "cuda")) {
                     filter = "cuda";
                 }
-                else if (std::strstr(env, "hip")) {
+                else if (std::strstr(env->c_str(), "hip")) {
                     filter = "hip";
                 }
                 else {
-                    throw std::runtime_error("invalid device filter: " + std::string(env));
+                    throw std::runtime_error("invalid device filter: " + *env);
                 }
             } else {
                 auto default_device = sycl::device(sycl::default_selector_v);
@@ -1813,7 +1816,7 @@ namespace dpct
         return v0;
     }
 
-    static void async_dpct_memcpy(void *to_ptr, const void *from_ptr, size_t size,
+    static inline void async_dpct_memcpy(void *to_ptr, const void *from_ptr, size_t size,
                                   memcpy_direction direction = automatic,
                                   sycl::queue &q = dpct::get_default_queue())
     {

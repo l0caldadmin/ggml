@@ -633,7 +633,7 @@ static void flash_attn_mask_to_KV_max(const sycl::half2 * __restrict__ mask,
     if (tid < warp_size) {
         buf_iw[tid] = 1;
     }
-    item_ct1.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
     int KV_max_sj = (ne30 - 1) * FATTN_KQ_STRIDE;
     for (; KV_max_sj >= 0; KV_max_sj -= FATTN_KQ_STRIDE) {
@@ -650,9 +650,9 @@ static void flash_attn_mask_to_KV_max(const sycl::half2 * __restrict__ mask,
         if (tid % warp_size == 0) {
             buf_iw[tid / warp_size] = all_inf;
         }
-        item_ct1.barrier(sycl::access::fence_space::local_space);
+        sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
         all_inf = buf_iw[tid % warp_size];
-        item_ct1.barrier(sycl::access::fence_space::local_space);
+        sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
         all_inf = warp_reduce_all<warp_size>(all_inf);
 
         if (!all_inf) {
@@ -813,23 +813,30 @@ static void flash_attn_combine_results(const float * __restrict__ VKQ_parts,
         ((float *) meta)[i] = ((const float *)VKQ_meta) [i];
     }
 
-    item_ct1.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(item_ct1.get_group(), sycl::memory_scope::work_group);
 
-    float kqmax = meta[0].x();
-    for (int l = 1; l < parallel_blocks; ++l) {
-        kqmax = sycl::max(kqmax, meta[l].x());
+    float kqmax = -INFINITY;
+    for (int l = 0; l < parallel_blocks; ++l) {
+        if (meta[l].y() > 0.0f && meta[l].x() > -INFINITY) {
+            kqmax = sycl::max(kqmax, meta[l].x());
+        }
     }
 
     float VKQ_numerator   = 0.0f;
     float VKQ_denominator = 0.0f;
-    for (int l = 0; l < parallel_blocks; ++l) {
-        const float KQ_max_scale = sycl::native::exp(meta[l].x() - kqmax);
+    if (kqmax > -INFINITY) {
+        for (int l = 0; l < parallel_blocks; ++l) {
+            if (meta[l].y() <= 0.0f || !(meta[l].x() > -INFINITY)) {
+                continue;
+            }
+            const float KQ_max_scale = sycl::native::exp(meta[l].x() - kqmax);
 
-        VKQ_numerator   += KQ_max_scale * VKQ_parts[l*D + tid];
-        VKQ_denominator += KQ_max_scale * meta[l].y();
+            VKQ_numerator   += KQ_max_scale * VKQ_parts[l*D + tid];
+            VKQ_denominator += KQ_max_scale * meta[l].y();
+        }
     }
 
-    dst[tid] = VKQ_numerator / VKQ_denominator;
+    dst[tid] = VKQ_denominator > 0.0f ? VKQ_numerator / VKQ_denominator : 0.0f;
 }
 
 // Carries the sub-group size (and grf_size_automatic when use_large_grf) as
